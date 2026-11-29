@@ -35,36 +35,48 @@ start:
 	;;
 	;; On exit:
 	;;
-
-	;; Save registers
-	pha			; (3)
-	txa			; (2)
+	;; Timing:
+	;;  Including 'jsr', take 999 cycles ~ 1ms at 1MHz:
+	;;   8 + 2 + 5(Y-1) + 4 + 14 = 994 (allowing 6 cycles for 'jsr')
+	;;   => Y=194 (0xC2)
+pause_1ms:	
+	;; Save registers (8)
 	pha			; (3)
 	tya			; (2)
 	pha			; (3)
-	
-delay_1ms:
-	ldx #$09
-d1_oloop:
-	ldy #$10
 
-d1_iloop:
-	dey
-	bne d1_iloop
+	ldy #$0xC2		; (2)
 
-	dex
-	bne d1_oloop
+	;; Initialise loop (5*(Y-1)+4)
+d1_loop:
+	dey			; (2)
+	bne d1_loop		; (3/2) +1 if branch across page
 
-	;; Restore registers
+	;; Restore registers (8)
 	pla			; (3)
 	tay			; (2)
 	pla			; (3)
-	tax			; (2)
-	pla			; (3)
-	
-	rts
-	
 
+	rts			; (6)
+
+	;; Create a delay of ~A milliseconds
+	;;
+	;; On entry:
+	;;  Y - delay required
+	;;
+	;; On exit:
+	;;  Y - 0
+pause:	jsr pause_1ms		; (6)
+	dey			; (2)
+	bne pause		; (2/3)
+
+	rts			; (6)
+
+pause200:
+	ldy #200
+
+	jmp pause
+	
 	;; Read I2C lines
 	;;
 	;; On entry:
@@ -102,10 +114,10 @@ uport_write:
 	;; On exit:
 	;;   A - undefined
 i2c_scl_lo:
-	lda I2C_BANK
-	and #($FF - I2C_SCL)
+	lda I2C_BANK		; Retrieve current value
+	and #($FF - I2C_SCL)	; Set SCL bit to 0
 
-	jmp i2c_wr_port
+	jmp i2c_wr_port		; Write new value
 
 	;; Set SCL line hi
 	;;
@@ -114,10 +126,10 @@ i2c_scl_lo:
 	;; On exit:
 	;;   A - undefined
 i2c_scl_hi:
-	lda I2C_BANK
-	ora I2C_SCL
+	lda I2C_BANK		; Retrieve current value
+	ora I2C_SCL		; Set SCL bit to 1
 
-	jmp i2c_wr_port
+	jmp i2c_wr_port		; Write to interface
 
 	;; Set SDA line low
 	;;
@@ -137,13 +149,62 @@ i2c_sda_lo:
 	;;
 	;; On exit:
 	;;   A - undefined
+	;;   Carry = SCL status
 i2c_sda_hi:
 	lda I2C_BANK
 	ora I2C_SDA
 
+	jsr i2c_wr_port
+
+	;; Check if succeeded
+	jsr i2c_rd_port
+	ror			; Move SCL into Carry
+
+	rts
+
+	;; Reset I2C interface to quiescent value
+	;; On entry:
+	;;
+	;; On exit:
+	;; 
+i2c_init:
+	lda #I2C_QUIES
+
 	jmp i2c_wr_port
 
+	;; Send start sequence to I2C devices
+i2c_start:
+	jsr i2c_sda_hi
+	jsr pause200
+	jsr i2c_scl_hi
+	jsr pause200
+	jsr i2c_sda_lo
+	jsr pause200
+	jsr i2c_scl_lo
+	jsr pause200
+
+	rts
+
+	;; Send stop sequence to I2C devices
+i2c_stop:	
+	jsr i2c_sda_lo
+	jsr pause200
+	jsr i2c_scl_hi
+	jsr pause200
+	jsr i2c_sda_hi
+	jsr pause200
+
+	rts
+
+	;; Wait for clock signal to revert to high
+i2c_wait:
+	jsr uport_read
+	and I2C_SCL
+	beq i2c_wait
+
+	rts
+
 	
-	
-	
-	
+i2c_read:	
+
+i2c_write:	

@@ -1,18 +1,26 @@
-	;; I2C bitmask
-	I2C_SCL 	= %00000001	; PA0
-	I2C_SDA 	= %00000010	; PA1  
-	I2C_QUIES       = I2C_SCL | I2C_SDA
-	
-	;; PET user port addresses
+	;; PET user port addresses and constants
 	UPORT_CTRL	= $E843
 	UPORT_DATA	= $E841	
 	UPORT_RD_MASK	= %00000000
 	UPORT_WR_MASK	= %11111111
+
+	;; I2C bitmask
+	I2C_SDA 	= %00000001	; PA0  
+	I2C_SCL 	= %00000010	; PA1
+	I2C_QUIES       = I2C_SCL | I2C_SDA
+	
+	;; I2C error codes
+	I2C_OKAY	= $00
+	I2C_NOACK	= $01
+	I2C_CLOCK_LO	= $02
 	
 	;;  Variables (zero-page)
-	I2C_BANK	=$50 		; Previously written I2C port output
-	TIC_L		=$51
-	TIC_H		=$52
+	I2C_BANK	= $50 	; Previously written I2C port output
+	I2C_ADDR	= $51	; Address of I2C device
+	I2C_DATA	= $52	; Temp store for data to/ from I2C
+	I2C_ACK		= $52	; Acknowledgement flag
+	I2C_ERR		= $53	; Most recent error
+
 	
 !to "i2c_interface.prg",cbm
 	;; BASIC loader
@@ -27,14 +35,15 @@ end_of_stub:
 	!word 0
 
 start:
-	brk
+	brk			; Jump to TIM
 
 	;; Pause for 1ms (based on 1MHz clock)
 	;;
 	;; On entry:
 	;;
 	;; On exit:
-	;;
+	;; - All registers preserved
+	;; 
 	;; Timing:
 	;;  Including 'jsr', take 999 cycles ~ 1ms at 1MHz:
 	;;   8 + 2 + 5(Y-1) + 4 + 14 = 994 (allowing 6 cycles for 'jsr')
@@ -45,12 +54,12 @@ pause_1ms:
 	tya			; (2)
 	pha			; (3)
 
-	ldy #0xC2		; (2)
+	ldy #$0xC2		; (2)
 
 	;; Initialise loop (5*(Y-1)+4)
-d1_loop:
+p1_loop:
 	dey			; (2)
-	bne d1_loop		; (3/2) +1 if branch across page
+	bne p1_loop		; (3/2) +1 if branch across page
 
 	;; Restore registers (8)
 	pla			; (3)
@@ -59,7 +68,7 @@ d1_loop:
 
 	rts			; (6)
 
-	;; Create a delay of ~A milliseconds
+	;; Create a delay of ~Y milliseconds
 	;;
 	;; On entry:
 	;;  Y - delay required
@@ -72,6 +81,12 @@ pause:	jsr pause_1ms		; (6)
 
 	rts			; (6)
 
+	;; Create a 200ms delay
+	;;
+	;; On entry:
+	;;
+	;; On exit:
+	;;   Y - 0
 pause200:
 	ldy #200
 
@@ -83,6 +98,7 @@ pause200:
 	;;
 	;; On exit:
 	;;   A - value read
+	;;   User port - read mode
 uport_read:
 	lda #UPORT_RD_MASK
 	sta UPORT_CTRL
@@ -97,16 +113,44 @@ uport_read:
 	;;   A - value to write
 	;; On exit:
 	;;   A - value to write
+	;;   I2C_BANK - copy of data written to user port
+	;;   User port - write mode
 uport_write:
-	pha
+	pha			; Save value
+
+	;; Set user port to write mode
 	lda #UPORT_WR_MASK
-	sta UPORT_CTRL
-	pla
+	sta UPORT_CRTL
+	
+	pla			; Restore value
 	
 	sta UPORT_DATA
 	sta I2C_BANK		; Record value written
+
 	rts
 
+	;; Clear error codes
+	;; 
+i2c_clear_err:
+	lda #I2C_OKAY
+	sta I2C_ERR
+	
+
+	;; Error handler for when no acknowledgement received
+i2c_noack:
+	lda #I2C_NOACK
+	sta I2C_ERR
+
+	rts
+	
+	;; Error handler for when wait for clock to be released times out
+i2c_clock_lo:
+	lda #I2C_CLOCK_LO
+	sta I2C_ERR
+
+	rts
+	
+	
 	;; Set SCL line low
 	;;
 	;; On entry:
@@ -114,22 +158,30 @@ uport_write:
 	;; On exit:
 	;;   A - undefined
 i2c_scl_lo:
-	lda I2C_BANK		; Retrieve current value
+	lda I2C_BANK		; Retrieve previous status
 	and #($FF - I2C_SCL)	; Set SCL bit to 0
 
-	jmp uport_write		; Write new value
-
-	;; Set SCL line hi
+	jmp uport_write		; Write to interface
+	
+	;; Attempt to set SCL line high (that is, unless being held low
+	;; by a device)
 	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
+	;;   Carry = SCL status
 i2c_scl_hi:
 	lda I2C_BANK		; Retrieve current value
 	ora I2C_SCL		; Set SCL bit to 1
 
-	jmp uport_write		; Write to interface
+	jsr uport_write		; Send to I2C interface
+
+	;; Check if succeeded
+	jsr uport_read
+	ror			; Move SCL into Carry
+
+	rts
 
 	;; Set SDA line low
 	;;
@@ -149,62 +201,191 @@ i2c_sda_lo:
 	;;
 	;; On exit:
 	;;   A - undefined
-	;;   Carry = SCL status
 i2c_sda_hi:
 	lda I2C_BANK
-	ora I2C_SDA
-
-	jsr uport_write
-
-	;; Check if succeeded
-	jsr uport_read
-	ror			; Move SCL into Carry
-
-	rts
-
-	;; Reset I2C interface to quiescent value
-	;; On entry:
-	;;
-	;; On exit:
-	;; 
-i2c_init:
-	lda #I2C_QUIES
+	ora #I2C_SDA
 
 	jmp uport_write
 
+	;; Reset I2C interface to quiescent value
+	;; 
+	;; On entry:
+	;;
+	;; On exit:
+	;;   A - undefined
+i2c_init:
+	lda #I2C_QUIES
+
+	jmp i2c_wr_port
+
 	;; Send start sequence to I2C devices
+	;;
+	;; Currently, lacks error checking (i.e., won't deal with a busy
+	;; device)
+	;;
+	;; On entry:
+	;;
+	;; On exit:
+	;;   A - undefined
 i2c_start:
-	jsr i2c_sda_hi
+	;; Release both SCL and SDA (set high)
+	jsr i2c_init
 	jsr pause200
-	jsr i2c_scl_hi
-	jsr pause200
+
+	;; Set SDA low
 	jsr i2c_sda_lo
 	jsr pause200
+
+	;; Set SCL low (not officially part of Start)
 	jsr i2c_scl_lo
 	jsr pause200
 
 	rts
 
 	;; Send stop sequence to I2C devices
+	;;
+	;; Currently, lacks error checking (i.e., won't deal with a busy
+	;; device)
+	;;
+	;; On entry:
+	;;
+	;; On exit:
+	;;   A - undefined
 i2c_stop:	
+	;; Force SDA low
 	jsr i2c_sda_lo
 	jsr pause200
+
+	;; Release SCL (high)
 	jsr i2c_scl_hi
 	jsr pause200
+
+	;; Release SDA (high)
 	jsr i2c_sda_hi
 	jsr pause200
 
 	rts
 
 	;; Wait for clock signal to revert to high
+	;;
+	;; Will only return if clock goes high, or operation times out
+	;;
+	;; One entry:
+	;;
+	;; On exit:
+	;; - Carry set, if successful, otherwise reset
+	;; - A and Y corrupted
 i2c_wait:
-	jsr uport_read
-	and I2C_SCL
-	beq i2c_wait
+	ldy #0x00		; Will make 255 attempts
+iw_loop:
+	;; Check if timed out
+	dey
+	beq iw_noack
 
+	;; Check SCL status
+	jsr uport_read		; Read port status
+	and I2C_SCL		; Check if SCL is high
+	beq iw_loop		; Loop if not
+
+	sec			; Set carry to indicate success
+	rts
+	
+iw_noack:
+	clc			; Clear carry to indicate failure
+	
 	rts
 
-	
-i2c_read:	
 
-i2c_write:	
+	;; Read eight bits from I2C device, which has previously been connected
+	;;
+	;; On entry:
+	;;  SCL - low (e.g., after i2c_start)
+	;; On exit:
+	;;   I2C_DATA - byte read
+i2c_read:
+	jsr i2c_clear_err	; Reset error code
+	
+	;; Initialise data store, ready to hold data read
+	lda #0x00
+	sta I2C_DATA
+
+	ldx #0x08		; Will read eight bits
+
+	jsr i2c_sda_hi		; Release SDA line
+	jsr pause200
+
+ir_bit:	
+	jsr i2c_scl_hi		; Release clock
+	jsr i2c_wait		; Wait for Target to release clock
+	bcc ir_fail		; Exit, if failed
+	
+	jsr uport_read		; Read SDA
+	ror			; Move bit read into Carry
+	sla I2C_DATA		; Then into I2C_DATA
+
+	jsr i2c_scl_lo		; Set clock low
+
+	dex			; Next bit
+	bne ir_bit
+
+	;; Acknowledge transfer
+	lda I2C_ACK		; Set SDA - will usually be 0 (for ACK)
+	jsr uport_write		; or 1 for last byte. Clock will always
+	jsr pause200		; be low
+
+	jsr i2c_scl_hi		; Release SCL and wait for device to
+	jsr i2c_wait		; release SCL
+	bcc i2c_noack
+	
+	jsr uport_read		; Retrieve ACK
+	and #I2C_SDA
+	jsr uport_write
+	
+	rts
+
+
+	;;  Write 8 bits to an I2C target device, previously addressed
+	;; 
+	;; On entry:
+	;;  SCL - low (e.g., after i2c_start)
+	;;  I2C_DATA - byte to write
+	;; On exit:
+	;;   I2C_ERR - outcome
+	;;   CF - acknowledgement received (if I2C_OKAY)
+i2c_write:
+	jsr i2c_clear_err	; Reset error code	
+	ldx #0x08		; Counter for eight bits to send
+	
+iw_bit:	sla I2C_DATA		; Retrieve next bit into CF
+	bcs iw_one
+iw_zero:
+	jsr i2c_sda_lo		; Write '0' bit
+	jmp iw_cont
+iw_one:	jsr i2c_sda_hi		; Write '1' bit
+
+iw_cont:
+	jsr i2c_scl_hi		; Release clock and wait
+	jsr i2c_wait
+	bcc i2c_clock_lo
+
+	jsr pause200		; Allow time for target to read data
+
+	jsr i2c_scl_lo		; Force clock low
+
+	dex			; Check for more bits
+	bne iw_one
+
+	;; Get acknowledgement
+	jsr i2c_sda_hi		; Release SDA line
+	jsr i2c_scl_hi		; Release clock
+	jsr_i2c_wait
+	bcc iw_noack
+
+	jsr uport_read		; Read data
+	ror a
+
+	php 			; Save status
+	jsr i2c_scl_lo		; Force clock low
+	plp			; Retrieve status
+	
+	rts

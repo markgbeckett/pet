@@ -54,7 +54,7 @@ pause_1ms:
 	tya			; (2)
 	pha			; (3)
 
-	ldy #$0xC2		; (2)
+	ldy #0xC2		; (2)
 
 	;; Initialise loop (5*(Y-1)+4)
 p1_loop:
@@ -120,7 +120,7 @@ uport_write:
 
 	;; Set user port to write mode
 	lda #UPORT_WR_MASK
-	sta UPORT_CRTL
+	sta UPORT_CTRL
 	
 	pla			; Restore value
 	
@@ -136,21 +136,6 @@ i2c_clear_err:
 	sta I2C_ERR
 	
 
-	;; Error handler for when no acknowledgement received
-i2c_noack:
-	lda #I2C_NOACK
-	sta I2C_ERR
-
-	rts
-	
-	;; Error handler for when wait for clock to be released times out
-i2c_clock_lo:
-	lda #I2C_CLOCK_LO
-	sta I2C_ERR
-
-	rts
-	
-	
 	;; Set SCL line low
 	;;
 	;; On entry:
@@ -216,7 +201,7 @@ i2c_sda_hi:
 i2c_init:
 	lda #I2C_QUIES
 
-	jmp i2c_wr_port
+	jmp uport_write
 
 	;; Send start sequence to I2C devices
 	;;
@@ -317,11 +302,11 @@ i2c_read:
 ir_bit:	
 	jsr i2c_scl_hi		; Release clock
 	jsr i2c_wait		; Wait for Target to release clock
-	bcc ir_fail		; Exit, if failed
+	bcc i2c_clock_lo	; Exit, if failed
 	
 	jsr uport_read		; Read SDA
 	ror			; Move bit read into Carry
-	sla I2C_DATA		; Then into I2C_DATA
+	rol I2C_DATA		; Then into I2C_DATA
 
 	jsr i2c_scl_lo		; Set clock low
 
@@ -356,7 +341,7 @@ i2c_write:
 	jsr i2c_clear_err	; Reset error code	
 	ldx #0x08		; Counter for eight bits to send
 	
-iw_bit:	sla I2C_DATA		; Retrieve next bit into CF
+iw_bit:	rol I2C_DATA		; Retrieve next bit into CF
 	bcs iw_one
 iw_zero:
 	jsr i2c_sda_lo		; Write '0' bit
@@ -378,14 +363,28 @@ iw_cont:
 	;; Get acknowledgement
 	jsr i2c_sda_hi		; Release SDA line
 	jsr i2c_scl_hi		; Release clock
-	jsr_i2c_wait
+	jsr i2c_wait
 	bcc iw_noack
 
 	jsr uport_read		; Read data
-	ror a
+	ror
 
 	php 			; Save status
 	jsr i2c_scl_lo		; Force clock low
 	plp			; Retrieve status
 	
+	rts
+
+		;; Error handler for when no acknowledgement received
+i2c_noack:
+	lda #I2C_NOACK
+	sta I2C_ERR
+
+	rts
+	
+	;; Error handler for when wait for clock to be released times out
+i2c_clock_lo:
+	lda #I2C_CLOCK_LO
+	sta I2C_ERR
+
 	rts

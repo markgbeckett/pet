@@ -45,7 +45,7 @@ pause_1ms:
 	tya			; (2)
 	pha			; (3)
 
-	ldy #$0xC2		; (2)
+	ldy #0xC2		; (2)
 
 	;; Initialise loop (5*(Y-1)+4)
 d1_loop:
@@ -100,7 +100,7 @@ uport_read:
 uport_write:
 	pha
 	lda #UPORT_WR_MASK
-	sta UPORT_CRTL
+	sta UPORT_CTRL
 	pla
 	
 	sta UPORT_DATA
@@ -117,7 +117,7 @@ i2c_scl_lo:
 	lda I2C_BANK		; Retrieve current value
 	and #($FF - I2C_SCL)	; Set SCL bit to 0
 
-	jmp i2c_wr_port		; Write new value
+	jmp uport_write		; Write new value
 
 	;; Set SCL line hi
 	;;
@@ -129,7 +129,7 @@ i2c_scl_hi:
 	lda I2C_BANK		; Retrieve current value
 	ora I2C_SCL		; Set SCL bit to 1
 
-	jmp i2c_wr_port		; Write to interface
+	jmp uport_write		; Write to interface
 
 	;; Set SDA line low
 	;;
@@ -141,7 +141,7 @@ i2c_sda_lo:
 	lda I2C_BANK
 	and #($FF - I2C_SDA)
 
-	jmp i2c_wr_port
+	jmp uport_write
 
 	;; Set SDA line high
 	;;
@@ -154,10 +154,10 @@ i2c_sda_hi:
 	lda I2C_BANK
 	ora I2C_SDA
 
-	jsr i2c_wr_port
+	jsr uport_write
 
 	;; Check if succeeded
-	jsr i2c_rd_port
+	jsr uport_read
 	ror			; Move SCL into Carry
 
 	rts
@@ -170,7 +170,7 @@ i2c_sda_hi:
 i2c_init:
 	lda #I2C_QUIES
 
-	jmp i2c_wr_port
+	jmp uport_write
 
 	;; Send start sequence to I2C devices
 i2c_start:

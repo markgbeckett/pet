@@ -339,6 +339,7 @@ ir_bit:
 	;;   CF - acknowledgement received (if I2C_OKAY)
 i2c_write:
 	jsr i2c_clear_err	; Reset error code	
+
 	ldx #0x08		; Counter for eight bits to send
 	
 iw_bit:	rol I2C_DATA		; Retrieve next bit into CF
@@ -358,7 +359,7 @@ iw_cont:
 	jsr i2c_scl_lo		; Force clock low
 
 	dex			; Check for more bits
-	bne iw_one
+	bne iw_bit
 
 	;; Get acknowledgement
 	jsr i2c_sda_hi		; Release SDA line
@@ -366,7 +367,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc iw_noack
 
-	jsr uport_read		; Read data
+	jsr uport_read		; Read data into CF
 	ror
 
 	php 			; Save status

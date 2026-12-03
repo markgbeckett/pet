@@ -20,7 +20,9 @@
 	I2C_DATA	= $52	; Temp store for data to/ from I2C
 	I2C_ACK		= $52	; Acknowledgement flag
 	I2C_ERR		= $53	; Most recent error
-
+	LOCN		= $54	; (2) Holds screen address
+	ROW		= $56	; (1) Holds current print row
+	COL		= $57	; (1) Holds current print column
 	
 !to "i2c_interface.prg",cbm
 	;; BASIC loader
@@ -35,6 +37,7 @@ end_of_stub:
 	!word 0
 
 start:
+	jsr i2c_scan		; Look for connected devices
 	brk			; Jump to TIM
 
 	;; Pause for 1ms (based on 1MHz clock)
@@ -376,7 +379,7 @@ iw_cont:
 	
 	rts
 
-		;; Error handler for when no acknowledgement received
+	;; Error handler for when no acknowledgement received
 i2c_noack:
 	lda #I2C_NOACK
 	sta I2C_ERR
@@ -388,4 +391,145 @@ i2c_clock_lo:
 	lda #I2C_CLOCK_LO
 	sta I2C_ERR
 
+	rts
+
+	;; Attempt to engage a target device
+	;;
+	;; On entry:
+	;;   I2C_ADDR - (8-bit) address of device to engage
+	;; 
+	;; On exit:
+	;;   I2C_ERR - Outcome of operation
+	;;   CF - Set for success/ reset if failed
+i2c_open:	
+	jsr i2c_start		; Issue start sequence
+
+	lda I2C_ADDR		; Set data byte to address 
+	sta I2C_DATA
+	jsr i2c_write
+
+	rts
+
+	;; Disengage a target device and release bus
+	;;
+	;; On entry:
+	;;
+	;; On exit:
+i2c_close:
+	jmp i2c_stop
+
+	;; Search for connect devices
+	;;
+	;; On entry:
+	;;
+	;; On exit:
+	;;   All registers corrupted
+i2c_scan:
+	lda #0x00		; Set up print location
+	sta ROW
+	sta COL
+
+	inc
+	tay			; Start with device 1
+
+	;; Set up addr
+is_loop:
+	tya			; Move current id into A
+	ror			; Multiply by two
+	sta I2C_ADDR
+	
+	jsr i2c_open		; Attempt to connect to device
+
+	bcc is_cont		; Skip if failed
+
+	tya			; Save (and print) device ID
+	pha
+	jsr print_num		; Print device id
+	pla			; Retrieve device id
+	tay
+	
+is_cont:
+	iny
+	bpl is_loop
+
+	rts
+
+
+	;; Convert screen coordinates to a display address
+	;;
+	;; On entry:
+	;;   ROW    - row number (0...24)
+	;;   COL    - column number (0...39)
+	;;
+	;; On exit:
+	;;   LOCN    - address computed (word)
+	;;   A, X, Y - corrupted
+c2a:	ldy ROW			; Retrieve row offset
+	ldx COL			; Retrieve col offset
+
+	lda ROWSTART_HI,y	; Retrieve high byte of row start
+	sta LOCN+1 		; Store
+
+	txa			; Move column offset into A
+	clc			; Clear carry
+	adc ROWSTART_LO,y	; Add to low byte of row start
+	sta LOCN		; Store
+
+	lda LOCN+1		; Deal with any carry to high byte
+	adc #00
+	sta LOCN+1
+
+	rts
+
+	;; Look-up table of screen address of first character
+	;; in each of the 25 screen rows (low byte first)
+ROWSTART_LO:
+	!byte $00, $28, $50, $78, $A0, $C8, $F0, $18
+	!byte $40, $68, $90, $B8, $E0, $08, $30, $58
+	!byte $80, $A8, $D0, $F8, $20, $48, $70, $98
+	!byte $C0
+
+ROWSTART_HI:
+	!byte $80, $80, $80, $80, $80, $80, $80, $81
+	!byte $81, $81, $81, $81, $81, $82, $82, $82
+	!byte $82, $82, $82, $82, $83, $83, $83, $83
+	!byte $83	
+
+	;; Print number to screen
+	;;
+	;; On entry:
+	;;   LOCN, LOCN+1 - location to print to
+	;;   A - number to print
+	;;
+	;; On exit:
+	;; 
+print_num:
+	pha			; Save A for later
+	
+	jsr c2a			; Convert screen coords into address
+
+	pla			; Retrieve and save number
+	pha
+
+	;; Isolate high digit
+	and #$F0
+	lsr
+	lsr
+	lsr
+	lsr
+
+	;; Translate to screen code
+PN_LOOP:
+	adc #48			; Carry will be cleared by previous shift
+	ldy #00
+	sta (LOCN),y
+
+	;; Retrieve low byte
+	pla
+
+	and #$0F
+	adc #48
+	iny
+	sta (LOCN),y
+	
 	rts

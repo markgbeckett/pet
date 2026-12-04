@@ -429,7 +429,7 @@ i2c_scan:
 	sta ROW
 	sta COL
 
-	inc
+	lda #0x01
 	tay			; Start with device 1
 
 	;; Set up addr

@@ -37,6 +37,7 @@ end_of_stub:
 	!word 0
 
 start:
+	brk
 	jsr i2c_scan		; Look for connected devices
 	brk			; Jump to TIM
 
@@ -137,7 +138,8 @@ uport_write:
 i2c_clear_err:
 	lda #I2C_OKAY
 	sta I2C_ERR
-	
+
+	rts
 
 	;; Set SCL line low
 	;;
@@ -435,16 +437,21 @@ i2c_scan:
 	;; Set up addr
 is_loop:
 	tya			; Move current id into A
-	ror			; Multiply by two
-	sta I2C_ADDR
+	pha			; Save device id
 	
-	jsr i2c_open		; Attempt to connect to device
+	clc			; Multiply by two and set as device
+	rol			; addr
+	sta I2C_ADDR
 
+	pha			; Save address
+	jsr i2c_open		; Attempt to connect to device
+	pla			; Restore address
+	
 	bcc is_cont		; Skip if failed
 
-	tya			; Save (and print) device ID
-	pha
-	jsr print_num		; Print device id
+	jsr print_num		; Print device address
+	inc ROW			; Skip to next row
+	
 	pla			; Retrieve device id
 	tay
 	
@@ -533,3 +540,13 @@ PN_LOOP:
 	sta (LOCN),y
 	
 	rts
+
+
+test:	lda #0x00
+	tay
+
+t_loop:	iny
+	bpl t_loop
+
+	brk
+	

@@ -2,7 +2,7 @@
 	UPORT_CTRL	= $E843
 	UPORT_DATA	= $E841	
 	UPORT_RD_MASK	= %00000000
-	UPORT_WR_MASK	= %11111111
+	UPORT_WR_MASK	= %00000011 ; Only worry about P0 and P1
 
 	;; I2C bitmask
 	I2C_SDA 	= %00000001	; PA0  
@@ -37,6 +37,20 @@ end_of_stub:
 	!word 0
 
 start:
+
+	;; Test timing of pause
+	ldx #40			; Multiple of 0.256 s
+
+sloop:	txa			; Store counter
+	pha
+	ldy #00			; Set 256 ms
+	jsr pause
+	pla			; Retrieve counter
+	tax
+
+	dex
+	bne sloop
+	
 	brk
 	jsr i2c_scan		; Look for connected devices
 	brk			; Jump to TIM
@@ -98,23 +112,23 @@ pause200:
 	
 	;; Read I2C lines
 	;;
+	;; Requires that those lines have previously been set to read
+	;; mode.
+	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - value read
-	;;   User port - read mode
 uport_read:
-	lda #UPORT_RD_MASK
-	sta UPORT_CTRL
-
 	lda UPORT_DATA
 
 	rts
 	
-	;; Write I2C lines
+	;; Write I2C lines (by setting read/ write mode on user port)
 	;;
 	;; On entry:
-	;;   A - value to write
+	;;   A - UPORT control mask
+	;; 
 	;; On exit:
 	;;   A - value to write
 	;;   I2C_BANK - copy of data written to user port
@@ -141,38 +155,41 @@ i2c_clear_err:
 
 	rts
 
-	;; Set SCL line low
+	;; Force SCL line low
+	;;
+	;; Relies on output on SCL line previously being set to 00.
 	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
 i2c_scl_lo:
-	lda I2C_BANK		; Retrieve previous status
-	and #($FF - I2C_SCL)	; Set SCL bit to 0
+	lda UPORT_CTRL		; Retrieve user-port dir status
+	ora #I2C_SCL		; Set SCL line to write mode
+	sta UPORT_CTRL		; Update user-port dir ctrl
 
-	jmp uport_write		; Write to interface
+	rts
 	
-	;; Attempt to set SCL line high (that is, unless being held low
-	;; by a device)
+	;; Release SCL line high (that is, unless being held low
+	;; by a device).
 	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
-	;;   Carry = SCL status
+	;;   ZF = SCL status
 i2c_scl_hi:
-	lda I2C_BANK		; Retrieve current value
-	ora I2C_SCL		; Set SCL bit to 1
+	lda UPORT_CTRL		; Retrieve current status
+	and #(0xFF-I2C_CTRL)	; Set SCL line to be read
+	sta UPORT_CTRL
 
-	jsr uport_write		; Send to I2C interface
+	jsr pause200		; Short wait
 
-	;; Check if succeeded
-	jsr uport_read
-	ror			; Move SCL into Carry
+	lda UPORT_DATA		; Retrieve SCL status
+	and #I2C_SCL
 
 	rts
-
+	
 	;; Set SDA line low
 	;;
 	;; On entry:
@@ -180,10 +197,11 @@ i2c_scl_hi:
 	;; On exit:
 	;;   A - undefined
 i2c_sda_lo:
-	lda I2C_BANK
-	and #($FF - I2C_SDA)
+	lda UPORT_CTRL		; Retrieve user-port dir status
+	ora #I2C_SDA		; Set SDA line to write model
+	sta UPORT_CTRL		; Update user-port dir ctrl
 
-	jmp uport_write
+	rts
 
 	;; Set SDA line high
 	;;
@@ -192,10 +210,11 @@ i2c_sda_lo:
 	;; On exit:
 	;;   A - undefined
 i2c_sda_hi:
-	lda I2C_BANK
-	ora #I2C_SDA
+	lda UPORT_CTRL
+	and #(0xFF-I2C_SDA)
+	sta UPORT_CTRL
 
-	jmp uport_write
+	rts
 
 	;; Reset I2C interface to quiescent value
 	;; 

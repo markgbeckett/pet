@@ -1,7 +1,7 @@
 	;; PET user port addresses and constants
-	DDRA	= $E843
-	ORA	= $E841	
-	IRA	= ORA
+	DDRA 		= $E843
+	PORA 		= $E841
+	PIRA		= PORA
 	UPORT_RD_MASK	= %00000000
 	DDRA_WR_MASK	= %00000011 ; Only worry about PA0 and PA1
 
@@ -141,7 +141,7 @@ i2c_scl_hi:
 
 	jsr pause200		; Short wait
 
-	lda ORA		; Retrieve SCL status
+	lda PORA		; Retrieve SCL status
 	and #I2C_SCL
 
 	rts
@@ -187,7 +187,7 @@ i2c_init:
 	;; Set output values to be zero
 	lda 0x00
 	and #(0xFF-I2C_QUIES)	; Redundant, included for clarity
-	sta ORA
+	sta PORA
 
 	;; Then release the I2C lines
 	lda DDRA
@@ -259,7 +259,7 @@ i2c_wait:
 
 iw_loop:
 	;; Check SCL status
-	lda IRA			; Read port status
+	lda PIRA			; Read port status
 	and I2C_SCL		; Check if SCL is high
 	bne iw_ack		; Exit, if so
 
@@ -300,7 +300,7 @@ ir_bit:
 
 	;; Read SDA line (SDA released above, meaning PA0 is in read
 	;; mode)
-	lda ORA
+	lda PORA
 
 	;; Accumulate newly read bit into memory store
 	ror			; Move bit read into Carry
@@ -318,7 +318,7 @@ ir_bit:
 	jsr i2c_sda_lo		; Set data low
 	jsr pause200
 
-	jmp i2_pulse_clock
+	jmp ir_pulse_clock
 
 ir_noack:
 	jsr i2c_sda_hi		; Release the SDA line
@@ -372,13 +372,9 @@ iw_cont:
 	jsr i2c_sda_hi		; Release SDA line
 	jsr i2c_scl_hi		; Release clock
 	jsr i2c_wait
-	bcc iw_noack
+	bcc i2c_noack
 
-<<<<<<< HEAD
-	lda UPORT_DATA		; Read data into CF
-=======
-	lda ORA		; Read data into CF
->>>>>>> cdc2df0e7f2ed7c5bbfed779eac83388ee7c60c6
+	lda PORA			; Read data into CF
 	ror
 
 	php 			; Save status
@@ -397,6 +393,12 @@ i2c_noack:
 	;; Error handler for when wait for clock to be released times out
 i2c_clock_lo:
 	lda #I2C_CLOCK_LO
+	sta I2C_ERR
+
+	rts
+
+i2c_clear_err:
+	lda #I2C_OKAY
 	sta I2C_ERR
 
 	rts

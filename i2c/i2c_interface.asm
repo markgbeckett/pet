@@ -391,7 +391,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc iw_noack
 
-	jsr uport_read		; Read data into CF
+	lda UPORT_DATA		; Read data into CF
 	ror
 
 	php 			; Save status

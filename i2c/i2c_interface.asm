@@ -1,8 +1,9 @@
 	;; PET user port addresses and constants
-	UPORT_CTRL	= $E843
-	UPORT_DATA	= $E841	
+	DDRA	= $E843
+	ORA	= $E841	
+	IRA	= ORA
 	UPORT_RD_MASK	= %00000000
-	UPORT_WR_MASK	= %00000011 ; Only worry about P0 and P1
+	DDRA_WR_MASK	= %00000011 ; Only worry about PA0 and PA1
 
 	;; I2C bitmask
 	I2C_SDA 	= %00000001	; PA0  
@@ -39,7 +40,7 @@ end_of_stub:
 start:
 
 	;; Test timing of pause
-	ldx #40			; Multiple of 0.256 s
+p_test:	ldx #40			; Multiple of 0.256 s
 
 sloop:	txa			; Store counter
 	pha
@@ -52,7 +53,7 @@ sloop:	txa			; Store counter
 	bne sloop
 	
 	brk
-	jsr i2c_scan		; Look for connected devices
+d_test:	jsr i2c_scan		; Look for connected devices
 	brk			; Jump to TIM
 
 	;; Pause for 1ms (based on 1MHz clock)
@@ -110,51 +111,6 @@ pause200:
 
 	jmp pause
 	
-	;; Read I2C lines
-	;;
-	;; Requires that those lines have previously been set to read
-	;; mode.
-	;;
-	;; On entry:
-	;;
-	;; On exit:
-	;;   A - value read
-uport_read:
-	lda UPORT_DATA
-
-	rts
-	
-	;; Write I2C lines (by setting read/ write mode on user port)
-	;;
-	;; On entry:
-	;;   A - UPORT control mask
-	;; 
-	;; On exit:
-	;;   A - value to write
-	;;   I2C_BANK - copy of data written to user port
-	;;   User port - write mode
-uport_write:
-	pha			; Save value
-
-	;; Set user port to write mode
-	lda #UPORT_WR_MASK
-	sta UPORT_CTRL
-	
-	pla			; Restore value
-	
-	sta UPORT_DATA
-	sta I2C_BANK		; Record value written
-
-	rts
-
-	;; Clear error codes
-	;; 
-i2c_clear_err:
-	lda #I2C_OKAY
-	sta I2C_ERR
-
-	rts
-
 	;; Force SCL line low
 	;;
 	;; Relies on output on SCL line previously being set to 00.
@@ -164,9 +120,9 @@ i2c_clear_err:
 	;; On exit:
 	;;   A - undefined
 i2c_scl_lo:
-	lda UPORT_CTRL		; Retrieve user-port dir status
+	lda DDRA		; Retrieve user-port dir status
 	ora #I2C_SCL		; Set SCL line to write mode
-	sta UPORT_CTRL		; Update user-port dir ctrl
+	sta DDRA		; Update user-port dir ctrl
 
 	rts
 	
@@ -179,75 +135,84 @@ i2c_scl_lo:
 	;;   A - undefined
 	;;   ZF = SCL status
 i2c_scl_hi:
-	lda UPORT_CTRL		; Retrieve current status
-	and #(0xFF-I2C_CTRL)	; Set SCL line to be read
-	sta UPORT_CTRL
+	lda DDRA		; Retrieve current status
+	and #(0xFF-I2C_SCL)	; Set SCL line to be read
+	sta DDRA
 
 	jsr pause200		; Short wait
 
-	lda UPORT_DATA		; Retrieve SCL status
+	lda ORA		; Retrieve SCL status
 	and #I2C_SCL
 
 	rts
 	
 	;; Set SDA line low
 	;;
+	;; Relies on output on SDA line previously being set to 00.
+	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
 i2c_sda_lo:
-	lda UPORT_CTRL		; Retrieve user-port dir status
+	lda DDRA		; Retrieve user-port dir status
 	ora #I2C_SDA		; Set SDA line to write model
-	sta UPORT_CTRL		; Update user-port dir ctrl
+	sta DDRA		; Update user-port dir ctrl
 
 	rts
 
-	;; Set SDA line high
+	;; Release SDA line, to let it go high, unless held low by a
+	;; device
 	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
 i2c_sda_hi:
-	lda UPORT_CTRL
+	lda DDRA
 	and #(0xFF-I2C_SDA)
-	sta UPORT_CTRL
+	sta DDRA
 
 	rts
 
-	;; Reset I2C interface to quiescent value
+	;; Initialise lines PA0 and PA1 on the PET User Port and set
+	;; I2C interface to quiescent values (SCL and SDA floating)
 	;; 
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
+	;;   SCL and SDA lines - released by Controller
 i2c_init:
-	lda #I2C_QUIES
+	;; Set output values to be zero
+	lda 0x00
+	and #(0xFF-I2C_QUIES)	; Redundant, included for clarity
+	sta ORA
 
-	jmp uport_write
+	;; Then release the I2C lines
+	lda DDRA
+	and #(0xFF-DDRA_WR_MASK)
+	sta DDRA
 
+	rts
+
+	
 	;; Send start sequence to I2C devices
 	;;
-	;; Currently, lacks error checking (i.e., won't deal with a busy
-	;; device)
+	;; Assumes both lines are floating, on entry.
 	;;
 	;; On entry:
 	;;
 	;; On exit:
 	;;   A - undefined
+	;;   SDA and SCL - pulled low on exit
 i2c_start:
-	;; Release both SCL and SDA (set high)
-	jsr i2c_init
-	jsr pause200
-
-	;; Set SDA low
+	;; Pull SDA line low
 	jsr i2c_sda_lo
 	jsr pause200
 
 	;; Set SCL low (not officially part of Start)
 	jsr i2c_scl_lo
-	jsr pause200
 
 	rts
 
@@ -260,6 +225,7 @@ i2c_start:
 	;;
 	;; On exit:
 	;;   A - undefined
+	;;   SDA and SCL - released by controller
 i2c_stop:	
 	;; Force SDA low
 	jsr i2c_sda_lo
@@ -275,8 +241,11 @@ i2c_stop:
 
 	rts
 
-	;; Wait for clock signal to revert to high
+	;; Wait for clock signal to be released by peripherals on the
+	;; bus
 	;;
+	;; SCL assumed to have been released on entry.
+	;; 
 	;; Will only return if clock goes high, or operation times out
 	;;
 	;; One entry:
@@ -285,23 +254,24 @@ i2c_stop:
 	;; - Carry set, if successful, otherwise reset
 	;; - A and Y corrupted
 i2c_wait:
-	ldy #0x00		; Will make 255 attempts
+	ldy #0x00		; Will make 255 attempts before timing
+				; out
+
 iw_loop:
+	;; Check SCL status
+	lda IRA			; Read port status
+	and I2C_SCL		; Check if SCL is high
+	bne iw_ack		; Exit, if so
+
 	;; Check if timed out
 	dey
-	beq iw_noack
-
-	;; Check SCL status
-	jsr uport_read		; Read port status
-	and I2C_SCL		; Check if SCL is high
-	beq iw_loop		; Loop if not
-
-	sec			; Set carry to indicate success
+	bne iw_loop
+	
+	clc			; Clear to indicate failure
 	rts
 	
-iw_noack:
-	clc			; Clear carry to indicate failure
-	
+iw_ack:
+	sec			; Set to indicate success
 	rts
 
 
@@ -327,8 +297,12 @@ ir_bit:
 	jsr i2c_scl_hi		; Release clock
 	jsr i2c_wait		; Wait for Target to release clock
 	bcc i2c_clock_lo	; Exit, if failed
-	
-	jsr uport_read		; Read SDA
+
+	;; Read SDA line (SDA released above, meaning PA0 is in read
+	;; mode)
+	lda ORA
+
+	;; Accumulate newly read bit into memory store
 	ror			; Move bit read into Carry
 	rol I2C_DATA		; Then into I2C_DATA
 
@@ -339,16 +313,25 @@ ir_bit:
 
 	;; Acknowledge transfer
 	lda I2C_ACK		; Set SDA - will usually be 0 (for ACK)
-	jsr uport_write		; or 1 for last byte. Clock will always
-	jsr pause200		; be low
+	bne ir_noack
 
+	jsr i2c_sda_lo		; Set data low
+	jsr pause200
+
+	jmp i2_pulse_clock
+
+ir_noack:
+	jsr i2c_sda_hi		; Release the SDA line
+	jsr pause200
+
+ir_pulse_clock:	
 	jsr i2c_scl_hi		; Release SCL and wait for device to
 	jsr i2c_wait		; release SCL
-	bcc i2c_noack
-	
-	jsr uport_read		; Retrieve ACK
-	and #I2C_SDA
-	jsr uport_write
+
+	jsr i2c_scl_lo		; Then pull SCL low
+
+	;; Release SDA line
+	jsr i2c_sda_hi
 	
 	rts
 
@@ -391,7 +374,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc iw_noack
 
-	jsr uport_read		; Read data into CF
+	lda ORA		; Read data into CF
 	ror
 
 	php 			; Save status

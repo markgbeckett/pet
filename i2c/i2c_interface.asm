@@ -163,7 +163,7 @@ i2c_scl_lo:
 	;;   Carry = SCL status
 i2c_scl_hi:
 	lda I2C_BANK		; Retrieve current value
-	ora I2C_SCL		; Set SCL bit to 1
+	ora #I2C_SCL		; Set SCL bit to 1
 
 	jsr uport_write		; Send to I2C interface
 
@@ -447,7 +447,7 @@ is_loop:
 	jsr i2c_open		; Attempt to connect to device
 	pla			; Restore address
 	
-	bcc is_cont		; Skip if failed
+	bcs is_cont		; Skip if failed
 
 	jsr print_num		; Print device address
 	inc ROW			; Skip to next row
@@ -456,6 +456,8 @@ is_loop:
 	tay
 	
 is_cont:
+	jsr i2c_close
+	
 	iny
 	bpl is_loop
 

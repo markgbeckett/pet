@@ -106,8 +106,8 @@ pause:	jsr pause_1ms		; (6)
 	;;
 	;; On exit:
 	;;   Y - 0
-pause200:
-	ldy #200
+pause20:
+	ldy #20
 
 	jmp pause
 	
@@ -139,7 +139,7 @@ i2c_scl_hi:
 	and #(0xFF-I2C_SCL)	; Set SCL line to be read
 	sta DDRA
 
-	jsr pause200		; Short wait
+	jsr pause20		; Short wait
 
 	lda PORA		; Retrieve SCL status
 	and #I2C_SCL
@@ -202,14 +202,15 @@ i2c_init:
 	;; Assumes both lines are floating, on entry.
 	;;
 	;; On entry:
-	;;
+	;;   SDA and SCL - floating
+	;; 
 	;; On exit:
 	;;   A - undefined
 	;;   SDA and SCL - pulled low on exit
 i2c_start:
 	;; Pull SDA line low
 	jsr i2c_sda_lo
-	jsr pause200
+	jsr pause20
 
 	;; Set SCL low (not officially part of Start)
 	jsr i2c_scl_lo
@@ -229,15 +230,15 @@ i2c_start:
 i2c_stop:	
 	;; Force SDA low
 	jsr i2c_sda_lo
-	jsr pause200
+	jsr pause20
 
 	;; Release SCL (high)
 	jsr i2c_scl_hi
-	jsr pause200
+	jsr pause20
 
 	;; Release SDA (high)
 	jsr i2c_sda_hi
-	jsr pause200
+	jsr pause20
 
 	rts
 
@@ -291,7 +292,7 @@ i2c_read:
 	ldx #0x08		; Will read eight bits
 
 	jsr i2c_sda_hi		; Release SDA line
-	jsr pause200
+	jsr pause20
 
 ir_bit:	
 	jsr i2c_scl_hi		; Release clock
@@ -316,13 +317,13 @@ ir_bit:
 	bne ir_noack
 
 	jsr i2c_sda_lo		; Set data low
-	jsr pause200
+	jsr pause20
 
 	jmp ir_pulse_clock
 
 ir_noack:
 	jsr i2c_sda_hi		; Release the SDA line
-	jsr pause200
+	jsr pause20
 
 ir_pulse_clock:	
 	jsr i2c_scl_hi		; Release SCL and wait for device to
@@ -361,7 +362,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc i2c_clock_lo
 
-	jsr pause200		; Allow time for target to read data
+	jsr pause20		; Allow time for target to read data
 
 	jsr i2c_scl_lo		; Force clock low
 

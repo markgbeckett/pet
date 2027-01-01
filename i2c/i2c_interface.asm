@@ -245,7 +245,7 @@ i2c_stop:
 	;; Wait for clock signal to be released by peripherals on the
 	;; bus
 	;;
-	;; SCL assumed to have been released on entry.
+	;; SCL assumed to have been released by controller on entry.
 	;; 
 	;; Will only return if clock goes high, or operation times out
 	;;
@@ -260,7 +260,7 @@ i2c_wait:
 
 iw_loop:
 	;; Check SCL status
-	lda PIRA			; Read port status
+	lda PIRA		; Read port status
 	and I2C_SCL		; Check if SCL is high
 	bne iw_ack		; Exit, if so
 
@@ -280,6 +280,8 @@ iw_ack:
 	;;
 	;; On entry:
 	;;  SCL - low (e.g., after i2c_start)
+	;;  I2C_ACK - Set, if read should be acknowledged
+	;; 
 	;; On exit:
 	;;   I2C_DATA - byte read
 i2c_read:
@@ -344,7 +346,7 @@ ir_pulse_clock:
 	;;  I2C_DATA - byte to write
 	;; On exit:
 	;;   I2C_ERR - outcome
-	;;   CF - acknowledgement received (if I2C_OKAY)
+	;;   CF - acknowledgement received
 i2c_write:
 	jsr i2c_clear_err	; Reset error code	
 
@@ -375,7 +377,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc i2c_noack
 
-	lda PORA			; Read data into CF
+	lda PORA		; Read data into CF
 	ror
 
 	php 			; Save status
@@ -551,13 +553,3 @@ PN_LOOP:
 	sta (LOCN),y
 	
 	rts
-
-
-test:	lda #0x00
-	tay
-
-t_loop:	iny
-	bpl t_loop
-
-	brk
-	

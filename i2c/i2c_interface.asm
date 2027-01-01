@@ -280,7 +280,7 @@ iw_ack:
 	;;
 	;; On entry:
 	;;  SCL - low (e.g., after i2c_start)
-	;;  I2C_ACK - Set, if read should be acknowledged
+	;;  I2C_ACK - Zero, if read should be acknowledged
 	;; 
 	;; On exit:
 	;;   I2C_DATA - byte read
@@ -441,6 +441,7 @@ i2c_scan:
 	lda #0x00		; Set up print location
 	sta ROW
 	sta COL
+	sta I2C_ACK		; Turn on acknowledgements
 
 	lda #0x01
 	tay			; Start with device 1

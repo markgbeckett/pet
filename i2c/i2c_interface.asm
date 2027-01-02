@@ -40,22 +40,43 @@ end_of_stub:
 start:
 
 	;; Test timing of pause
-p_test:	ldx #40			; Multiple of 0.256 s
+p_test: lda #0x00
+	sta I2C_ACK
 
-sloop:	txa			; Store counter
-	pha
-	ldy #00			; Set 256 ms
-	jsr pause
-	pla			; Retrieve counter
-	tax
+	jsr i2c_start
 
-	dex
-	bne sloop
+	jsr pause2s
+
+	lda #$90
+	sta I2C_DATA
+
+	jsr i2c_write
+
+	jsr pause2s
+	
+	jsr i2c_close
 	
 	brk
+
 d_test:	jsr i2c_scan		; Look for connected devices
 	brk			; Jump to TIM
 
+
+	;; Pause 2 secs
+pause2s:
+	ldx #08
+
+sloop:	txa
+	pha
+	ldy #00
+	jsr pause
+	pla
+	tax
+	dex
+	bne sloop
+
+	rts
+	
 	;; Pause for 1ms (based on 1MHz clock)
 	;;
 	;; On entry:
@@ -377,6 +398,7 @@ iw_cont:
 	jsr i2c_wait
 	bcc i2c_noack
 
+	jsr pause20		; Allow time for target to read data
 	lda PORA		; Read data into CF
 	ror
 
@@ -437,13 +459,15 @@ i2c_close:
 	;;
 	;; On exit:
 	;;   All registers corrupted
+	;;
+	;; N.B. LM75A is configured to respond on ID 0x48
 i2c_scan:
 	lda #0x00		; Set up print location
 	sta ROW
 	sta COL
 	sta I2C_ACK		; Turn on acknowledgements
 
-	lda #0x01
+	lda #0x48		; ID of LM75A sensor
 	tay			; Start with device 1
 
 	;; Set up addr
